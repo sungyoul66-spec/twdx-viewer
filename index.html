@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="생각맵 보기">
+<meta name="theme-color" content="#2b4c7e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>생각맵 보기</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <label class="btn primary" id="openLbl">파일 열기<input type="file" id="file" hidden></label>
+  <span id="fname">씽크와이즈(.twdx) 파일을 여세요</span>
+  <span class="grow"></span>
+  <div class="seg" id="views">
+    <button data-v="map" class="on">맵</button><button data-v="outline">목록</button><button data-v="image">씽크와이즈 그림</button>
+  </div>
+  <input id="q" type="search" placeholder="찾기" autocomplete="off">
+  <span id="hits"></span>
+  <button class="btn" id="prev" title="이전">▲</button><button class="btn" id="next" title="다음">▼</button>
+  <button class="btn" id="zout">－</button><button class="btn" id="zin">＋</button><button class="btn" id="fit">맞춤</button>
+</header>
+<main id="stage">
+  <div id="map" class="view on"><div id="canvas"></div></div>
+  <div id="outline" class="view"></div>
+  <div id="image" class="view"><div id="imgwrap"><img id="mapimg" alt=""></div></div>
+  <div id="empty">
+    <p><b>파일 열기</b>를 누르고 '파일' 앱에서 Google Drive(또는 iCloud·이 iPad) 안의 .twdx 파일을 고르세요.</p>
+    <p class="small">파일은 이 iPad 안에서만 열립니다. 어디로도 보내지 않습니다.</p>
+  </div>
+  <div id="msg"></div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
