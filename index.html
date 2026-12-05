@@ -16,6 +16,7 @@
 <body>
 <header id="bar">
   <label class="btn primary" id="openLbl">파일 열기<input type="file" id="file" hidden></label>
+  <button class="btn primary" id="gdrive" type="button"><span class="gl">Google </span>Drive에서 열기</button>
   <span id="fname">씽크와이즈(.twdx) 파일을 여세요</span>
   <span class="grow"></span>
   <div class="seg" id="views">
@@ -31,11 +32,13 @@
   <div id="outline" class="view"></div>
   <div id="image" class="view"><div id="imgwrap"><img id="mapimg" alt=""></div></div>
   <div id="empty">
-    <p><b>파일 열기</b>를 누르고 '파일' 앱에서 Google Drive(또는 iCloud·이 iPad) 안의 .twdx 파일을 고르세요.</p>
-    <p class="small">파일은 이 iPad 안에서만 열립니다. 어디로도 보내지 않습니다.</p>
+    <p><b>Google Drive에서 열기</b>를 누르면 목사님 드라이브의 .twdx 파일을 바로 고를 수 있습니다.</p>
+    <p><b>파일 열기</b>는 '파일' 앱(iCloud·이 iPad 등)에서 고릅니다.</p>
+    <p class="small">파일은 이 iPad 안에서만 열립니다. 어디로도 보내지 않습니다. Google Drive는 목사님이 고른 파일만 읽습니다.</p>
   </div>
   <div id="msg"></div>
 </main>
 <script src="app.js"></script>
+<script src="gdrive.js"></script>
 </body>
 </html>
