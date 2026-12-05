@@ -22,7 +22,11 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Malgun Gothic","맑�
 .hl{position:absolute;pointer-events:none}
 .node.hit .tx{outline:12px solid #ff4d4d;outline-offset:6px;border-radius:6px}
 .node.cur .tx{outline:16px solid #ff0000}
-.fold{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #9aa;background:#fff;color:#677;font:bold 26px/24px sans-serif;text-align:center;cursor:pointer;opacity:.85}
+.fold{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;cursor:pointer;font:bold 18px/44px sans-serif;text-align:center} /* 누르는 칸은 넉넉히, 보이는 동그라미는 작게(씽크와이즈와 같게) */
+.fold::before{content:'';position:absolute;left:13px;top:13px;width:18px;height:18px;box-sizing:border-box;border-radius:50%;border:2.5px solid currentColor;background:var(--pc,#fff)}
+.fold.closed::before{background:#fff}
+.fold.closed{z-index:3}
+.nfill{position:absolute}
 #outline{overflow:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 80px}
 #outline ul{list-style:none;margin:0;padding-left:22px}
 #outline>ul{padding-left:0}

@@ -2,6 +2,7 @@
 // 생각맵 보기 — ThinkWise .twdx 읽기 전용 뷰어 (파일은 기기 밖으로 나가지 않음)
 const $ = s => document.querySelector(s);
 const PT = 3.4;          // 글자 크기(pt) -> 맵 단위(0.1mm)
+const U = 2.35;          // 씽크와이즈 100% 화면 1px -> 맵 단위 (씽크와이즈 23 화면 실측: 1445단위=615px)
 let doc = null, view = 'map', scale = 0.3, tx = 0, ty = 0, hits = [], hitIdx = -1;
 
 function toast(t, ms){ const m=$('#msg'); m.textContent=t; m.style.display='block'; clearTimeout(toast.t); toast.t=setTimeout(()=>m.style.display='none', ms||3000); }
@@ -54,11 +55,11 @@ function parseMap(xml){
     const ti = ta && kid(ta, 'textinfo'), fo = ti && kid(ti, 'font');
     let title = (kid(el, 'title') || {}).textContent || '';
     if (title.length >= 2 && title[0] === '"' && title[title.length - 1] === '"') title = title.slice(1, -1);
-    title = title.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/, '');
+    title = title.replace(/\r\n/g, '\n').replace(/\r/g, '\n'); const rawLines = title.split('\n').length; title = title.replace(/\n+$/, '');
     const br = kid(el, 'branch');
     const n = {
-      id: attr(el, 'id'), title, depth, parent, kids: [],
-      bbox: nums(attr(el, 'bbox')), fillColor: attr(el, 'fillColor'), shape: +attr(el, 'topicShape'), rollUp: attr(el, 'isRollUp') === '1',
+      id: attr(el, 'id'), title, rawLines, depth, parent, kids: [],
+      bbox: nums(attr(el, 'bbox')), fillColor: attr(el, 'fillColor'), shape: +attr(el, 'topicShape'), rollUp: attr(el, 'isRollUp') === '1', bh: +attr(el, 'branchHeight') || 0,
       fill: fi ? { c: attr(fi, 'color'), style: +attr(fi, 'style') } : null,
       line: oi ? { c: attr(oi, 'color'), w: +attr(oi, 'width'), mask: +attr(oi, 'mask') } : null,
       text: ta ? { o: nums(attr(ta, 'origin')), maxW: +attr(ta, 'maxWidth'), lc: +attr(ta, 'lc'), color: attr(ti, 'color'), align: +attr(ti, 'align'),
@@ -72,7 +73,10 @@ function parseMap(xml){
   }
   top.forEach(t => walk(t, null, 0));
   const ms = x.getElementsByTagName('mapstyle')[0], dc = x.getElementsByTagName('docconfig')[0];
-  return { nodes, roots: nodes.filter(n => !n.parent), paper: col(attr(ms, 'mapBackColor')) || col(attr(dc, 'paperColor')) || '#ffffff' };
+  // 단계별 가지 굵기(맵 서식 textInfo branchLine, 화면 px 기준)
+  const levels = ms ? [...ms.getElementsByTagName('textInfo')].map(t => ({ i: +attr(t, 'index'), line: +attr(t, 'branchLine') || 0 })).sort((a, b) => a.i - b.i).map(t => t.line) : [];
+  // 씽크와이즈 화면 배경은 종이색(paperColor)이 먼저다(mapBackColor 는 그다음)
+  return { nodes, roots: nodes.filter(n => !n.parent), levels, shadowShape: attr(ms, 'shadowShape') === '1', paper: col(attr(dc, 'paperColor')) || col(attr(ms, 'mapBackColor')) || '#ffffff' };
 }
 
 // ---------- 열기 ----------
@@ -98,6 +102,17 @@ async function openFile(file){
 }
 
 // ---------- 맵 그리기 ----------
+// 시작(x0,y0)->끝(x1,y1) 곡선을 굵기 ws -> we 로 줄어드는 채운 모양으로. type 3 = 꺾은선, 그 밖 = 양 끝이 수평인 곡선
+function taper(x0, y0, x1, y1, type, ws, we){
+  const P = [], N = 24;
+  if (type === 3) { const mx = x0 + (x1 - x0) * 0.5; [[x0, y0], [mx, y0], [mx, y1], [x1, y1]].forEach(p => P.push(p)); }
+  else { const k = (x1 - x0) * 0.5; for (let i = 0; i <= N; i++) { const t = i / N, u = 1 - t;
+    P.push([u*u*u*x0 + 3*u*u*t*(x0 + k) + 3*u*t*t*(x1 - k) + t*t*t*x1, u*u*u*y0 + 3*u*u*t*y0 + 3*u*t*t*y1 + t*t*t*y1]); } }
+  const L = [], R = [], n = P.length;
+  for (let i = 0; i < n; i++) { const a = P[Math.max(0, i - 1)], c = P[Math.min(n - 1, i + 1)]; let dx = c[0] - a[0], dy = c[1] - a[1]; const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+    const w = (ws + (we - ws) * (i / (n - 1))) / 2; L.push([P[i][0] - dy * w, P[i][1] + dx * w]); R.push([P[i][0] + dy * w, P[i][1] - dx * w]); }
+  return 'M' + L.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L') + ' L' + R.reverse().map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L') + ' Z';
+}
 function visible(n){ for (let p = n.parent; p; p = p.parent) if (p.rollUp) return false; return true; }
 function renderMap(){
   const cv = $('#canvas'); cv.innerHTML = ''; $('#map').style.background = doc.paper;
@@ -110,31 +125,35 @@ function renderMap(){
   const X = v => v - x0, Y = v => v - y0;
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', doc.ext.w); svg.setAttribute('height', doc.ext.h); cv.appendChild(svg);
+  const fillLayer = document.createElement('div'); cv.appendChild(fillLayer);
   const hlLayer = document.createElement('div'); cv.appendChild(hlLayer);
   for (const n of doc.nodes) {
     n.el = null; if (!visible(n)) continue;
     const b = n.bbox;
-    // 가지 선: 부모 가장자리 가운데 -> 자식 가장자리(오른쪽 가지는 자식 왼쪽, 왼쪽 가지는 자식 오른쪽)
+    // 가지 선: 씽크와이즈가 저장한 시작점·끝점(부모 가운데 -> 자식 가운데)을 따라, 굵기가 줄어드는 채운 곡선으로 그림.
+    // 시작 굵기 = 부모 단계의 branchLine, 끝 굵기 = 이 가지의 branchHeight (둘 다 100% 화면 px, U 를 곱해 맵 단위로)
     if (n.branch && n.parent) {
-      const pb = n.parent.bbox, c = col(n.branch.c) || '#888', w = Math.max(3, n.branch.w);
+      const pb = n.parent.bbox, c = col(n.branch.c) || '#888';
       const indent = b[0] > pb[0] - 1 && b[0] < pb[2] - 1 && b[1] >= pb[3] - 1; // 부모 아래로 들여 쓴 가지
-      const right = indent || b[0] >= (pb[0] + pb[2]) / 2;
-      const root = !n.parent.parent;
-      const sx = root ? (pb[0] + pb[2]) / 2 : (right ? pb[2] : pb[0]), sy = root ? (pb[1] + pb[3]) / 2 : (pb[1] + pb[3]) / 2;
-      const ex = right ? b[0] : b[2], ey = (b[1] + b[3]) / 2;
-      const path = document.createElementNS(NS, 'path'); let d;
-      if (indent) d = 'M' + X(pb[0] + 12) + ' ' + Y(pb[3]) + ' V' + Y(ey) + ' H' + X(ex);
-      else if (n.branch.type === 0) d = 'M' + X(sx) + ' ' + Y(sy) + ' L' + X(ex) + ' ' + Y(ey);
-      else if (n.branch.type === 3) { const mx = X(sx) + (X(ex) - X(sx)) * 0.5; d = 'M' + X(sx) + ' ' + Y(sy) + ' H' + mx + ' V' + Y(ey) + ' H' + X(ex); }
-      else { const k = (X(ex) - X(sx)) * 0.5; d = 'M' + X(sx) + ' ' + Y(sy) + ' C' + (X(sx) + k) + ' ' + Y(sy) + ' ' + (X(ex) - k) + ' ' + Y(ey) + ' ' + X(ex) + ' ' + Y(ey); }
-      path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', c); path.setAttribute('stroke-width', w); path.setAttribute('stroke-linecap', 'round');
-      svg.appendChild(path);
-      if (n.shape === 6 && b[3] - b[1] > 90) { // 여러 줄 글 왼쪽(오른쪽) 세로 괄호선
-        const v = document.createElementNS(NS, 'path'), vx = X(ex), t = 16;
-        v.setAttribute('d', 'M' + (vx + (right ? t : -t)) + ' ' + Y(b[1] + 8) + ' H' + vx + ' V' + Y(b[3] - 8) + ' H' + (vx + (right ? t : -t)));
-        v.setAttribute('fill', 'none'); v.setAttribute('stroke', c); v.setAttribute('stroke-width', Math.max(2, w * 0.6)); svg.appendChild(v);
+      if (indent) { // 들여쓰기: 부모 아래에서 내려와 자식으로 들어가는 가는 선(한 줄 └, 여러 줄 [)
+        const vx = X(pb[0] + (b[0] - pb[0]) * 0.45), thin = U * 1.25, t = (b[0] - pb[0]) * 0.4; // 씽크와이즈 화면 실측 약 1.25px
+        const multi = n.text && (n.text.lc > 1 || n.title.includes('\n'));
+        const d = multi ? 'M' + vx + ' ' + Y(pb[3]) + ' V' + Y(b[3] - 4) + ' H' + (vx + t) + ' M' + vx + ' ' + Y(b[1] + 4) + ' H' + (vx + t)
+                        : 'M' + vx + ' ' + Y(pb[3]) + ' V' + Y((b[1] + b[3]) / 2) + ' H' + X(b[0]);
+        const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', c); path.setAttribute('stroke-width', thin); svg.appendChild(path);
+      } else {
+        // 저장된 점은 부모·자식 가운데 기준 — 높이(y)는 그대로 쓰고, 가로는 부모 가장자리 -> 자식 가장자리(뿌리는 가운데에서 시작)
+        const pts = n.branch.pts.length >= 2 ? n.branch.pts : null, root = !n.parent.parent;
+        const right = (b[0] + b[2]) / 2 >= (pb[0] + pb[2]) / 2;
+        const sy = pts ? pts[0][1] : (pb[1] + pb[3]) / 2, ey = pts ? pts[pts.length - 1][1] : (b[1] + b[3]) / 2;
+        const p0 = [root ? (pb[0] + pb[2]) / 2 : (right ? pb[2] : pb[0]), sy], p1 = [right ? b[0] : b[2], ey];
+        const ws = (doc.levels[n.parent.depth] || doc.levels[doc.levels.length - 1] || 6) * U * (n.parent.depth ? 0.6 : 1), we = (n.bh || 5); // 시작 굵기(branchLine)는 100% 화면 px, 끝 굵기(branchHeight)는 지도 단위 — 씽크와이즈 화면 실측(t2 80%·t3 50%)
+        const path = document.createElementNS(NS, 'path'); path.setAttribute('d', taper(X(p0[0]), Y(p0[1]), X(p1[0]), Y(p1[1]), n.branch.type, ws, we)); path.setAttribute('fill', c); svg.appendChild(path);
       }
     }
+    // 바탕(글자 칸): 가지 선이 글자 뒤로 지나가는 부분을 종이색으로 가림(씽크와이즈와 같게)
+    if ([5, 6].includes(n.shape)) { const fc = col(n.fillColor) || doc.paper; const f = document.createElement('div'); f.className = 'nfill';
+      f.style.cssText = 'left:' + X(b[0]) + 'px;top:' + Y(b[1]) + 'px;width:' + (b[2] - b[0]) + 'px;height:' + (b[3] - b[1]) + 'px;background:' + fc; fillLayer.appendChild(f); }
     const el = document.createElement('div'); el.className = 'node'; n.el = el;
     el.style.cssText = 'left:' + X(b[0]) + 'px;top:' + Y(b[1]) + 'px;width:' + (b[2] - b[0]) + 'px;height:' + (b[3] - b[1]) + 'px';
     // 상자(모양 5·6 = 글자만, 그 밖 = 테두리 상자)
@@ -142,8 +161,8 @@ function renderMap(){
       const bx = document.createElement('div'); bx.className = 'box';
       const fc = col(n.fillColor) || (n.fill ? col(n.fill.c) : null), lc = n.line ? col(n.line.c) : null;
       bx.style.background = fc || 'transparent';
-      if (lc) bx.style.border = Math.max(2, n.line.w) + 'px solid ' + lc;
-      bx.style.borderRadius = n.shape === 0 ? '0' : n.shape === 20 ? '40px' : '22px'; if (n.shape === 20) bx.style.boxShadow = '10px 10px 0 #00000030';
+      if (lc) bx.style.border = Math.max(2, n.line.w * U * 0.55) + 'px solid ' + lc; // 테두리 굵기(100% 화면 px) -> 맵 단위
+      bx.style.borderRadius = n.shape === 0 ? '0' : n.shape === 20 ? '40px' : '22px'; if (n.shape === 20 && doc.shadowShape) bx.style.boxShadow = '10px 10px 0 #00000030';
       el.appendChild(bx);
     }
     // 형광펜·그림
@@ -157,15 +176,21 @@ function renderMap(){
       const t = n.text, tx_ = document.createElement('div'); tx_.className = 'tx'; tx_.textContent = n.title;
       const fs = t.h * PT;
       const inside = t.o[0] >= b[0] - 1 && t.o[0] < b[2] && t.o[1] >= b[1] - 1 && t.o[1] < b[3]; // 저장된 글 위치가 상자 밖이면(옛 값) 상자 기준 기본 여백
-      const padX = inside ? Math.max(0, t.o[0] - b[0]) : 9, padY = inside ? Math.max(0, t.o[1] - b[1]) : 2; tx_.dataset.fs = fs; tx_.dataset.h = Math.max(20, (b[3] - b[1]) - padY * 1.2); tx_.dataset.lc = t.lc || 1;
-      tx_.style.cssText = 'left:' + padX + 'px;top:' + padY + 'px;width:' + Math.max(50, (b[2] - b[0]) - padX * 1.6) + 'px;font-size:' + fs + 'px;'
+      const padX = inside ? Math.max(0, t.o[0] - b[0]) : 9, padY = inside ? Math.max(0, t.o[1] - b[1]) : 2;
+      const nl = n.rawLines || 1; // 손으로 넣은 줄 수(끝 줄바꿈의 빈 줄 포함 — 씽크와이즈 lc도 셈)
+      const one = (t.lc || 1) === 1 && nl === 1; let w = Math.max(50, ((b[2] - b[0]) - padX) * (nl >= (t.lc || 1) ? 1.06 : 1) + 4); // 줄이 모두 손 줄바꿈이면 글꼴 폭 차이로 더 꺾이지 않게 6% 여유, 아니면 씽크와이즈가 잡은 글 칸 너비 그대로(+4)
+      tx_.dataset.fs = fs; tx_.dataset.h = Math.max(20, (b[3] - b[1]) - padY * 1.2, n.title.split('\n').length > (t.lc || 1) ? 1e6 : 0); // 줄바꿈이 저장된 줄 수보다 많으면(옛 배치) 글자를 줄이지 않음 tx_.dataset.w = w; tx_.dataset.lc = t.lc || 1;
+      const ctr = t.align === 2 || ![5, 6].includes(n.shape); // 상자 주제는 씽크와이즈처럼 가운데 정렬
+      if (ctr) { w = Math.max(50, (b[2] - b[0]) - 2 * padX); tx_.dataset.w = w * 1.03; }
+      tx_.style.cssText = 'left:' + padX + 'px;top:' + padY + 'px;width:' + w + 'px;font-size:' + fs + 'px;line-height:1.36;' + (one ? 'white-space:pre;' : '')
         + 'font-weight:' + (t.bold ? 700 : 400) + ';font-style:' + (t.italic ? 'italic' : 'normal') + ';color:' + (col(t.color) || '#000') + ';'
         + 'text-decoration:' + ([t.under ? 'underline' : '', t.strike ? 'line-through' : ''].join(' ').trim() || 'none') + ';'
-        + 'text-align:' + (t.align === 4 ? 'left' : t.align === 2 ? 'center' : 'left') + ';z-index:2';
+        + 'text-align:' + (ctr ? 'center' : 'left') + ';z-index:2';
       el.appendChild(tx_);
     }
     if (n.kids.length) {
-      const f = document.createElement('div'); f.className = 'fold'; f.textContent = n.rollUp ? '+' : '−';
+      const f = document.createElement('div'); f.className = 'fold' + (n.rollUp ? ' closed' : ''); f.textContent = n.rollUp ? '+' : '';
+      f.style.color = col(n.kids[0].branch && n.kids[0].branch.c) || '#889'; f.style.setProperty('--pc', doc.paper);
       const rightSide = n.kids.length && n.kids[0].bbox[0] >= b[2] - 1;
       f.style.left = (rightSide ? b[2] - b[0] : 0) + 'px'; f.style.top = ((b[3] - b[1]) / 2) + 'px';
       f.addEventListener('pointerup', ev => { if (dragMoved) return; ev.stopPropagation(); n.rollUp = !n.rollUp; renderMap(); renderOutline(); applyHits(); });
@@ -179,7 +204,8 @@ function renderMap(){
 function fitText(){
   for (const t of document.querySelectorAll('#canvas .tx')) {
     let fs = +t.dataset.fs; const H = +t.dataset.h, min = fs * 0.7;
-    for (let i = 0; i < 12 && t.scrollHeight > H * 1.05 && fs > min; i++) { fs *= 0.96; t.style.fontSize = fs + 'px'; }
+    const Wd = +t.dataset.w;
+    for (let i = 0; i < 12 && (t.scrollHeight > H * 1.05 || t.scrollWidth > Wd * 1.03) && fs > min; i++) { fs *= 0.96; t.style.fontSize = fs + 'px'; }
   }
 }
 
@@ -263,8 +289,6 @@ document.querySelectorAll('#views button').forEach(b => b.onclick = () => {
   if (view === 'image' && doc && !doc.mapimg) toast('이 파일에는 씽크와이즈가 저장한 그림이 없습니다.');
   if (hitIdx >= 0) go(hitIdx);
 });
-$('#file').addEventListener('change', e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; });
-document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+// (2026-12-05) 기기 파일 열기 버튼·끌어놓기는 없앰 — 파일은 'Google Drive에서 열기'로만 연다(openFile 은 gdrive.js 가 씀)
 window.addEventListener('resize', () => doc && view === 'map' && fit());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

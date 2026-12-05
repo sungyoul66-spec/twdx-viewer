@@ -35,7 +35,7 @@ async function gdPreload(){
 }
 function gdOpenClick(){
   if (!gdConfigured()) { toast('Google Drive 연결 설정이 아직 끝나지 않았습니다.', 6000); return; }
-  if (!navigator.onLine) { toast('Google Drive에서 열려면 인터넷 연결이 필요합니다. (이미 연 파일·\'파일 열기\'는 인터넷 없이 됩니다)', 7000); return; }
+  if (!navigator.onLine) { toast('Google Drive에서 열려면 인터넷 연결이 필요합니다. (이미 열어 둔 파일은 인터넷 없이 계속 볼 수 있습니다)', 7000); return; }
   if (!gdClient || !gdPickerReady) { toast('Google 연결을 준비 중입니다. 잠시 뒤 다시 눌러 주세요.', 5000); gdPreload(); return; }
   if (gdBusy) return;
   if (gdToken && Date.now() < gdExp - 60000) { gdShowPicker(); return; }
