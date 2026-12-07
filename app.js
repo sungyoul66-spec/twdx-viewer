@@ -245,14 +245,14 @@ function fit(){
 function zoomAt(f, cx, cy){ const ns = Math.max(0.03, Math.min(3, scale * f)); tx = cx - (cx - tx) * ns / scale; ty = cy - (cy - ty) * ns / scale; scale = ns; apply(); }
 const ptrs = new Map(); let pinch = null, dragMoved = false, last = null;
 const mapEl = $('#map');
-mapEl.addEventListener('pointerdown', e => { ptrs.set(e.pointerId, [e.clientX, e.clientY]); dragMoved = false; last = [e.clientX, e.clientY];
+mapEl.addEventListener('pointerdown', e => { if (e.isPrimary) { ptrs.clear(); pinch = null; } /* (2026-12-07) 첫 손가락이면 남은 손가락 기록을 비움 — 놓친 pointerup 때문에 한 손가락 밀기가 확대·축소로 바뀌던 결함 */ ptrs.set(e.pointerId, [e.clientX, e.clientY]); dragMoved = false; last = [e.clientX, e.clientY];
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: scale }; } });
 mapEl.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   const r = mapEl.getBoundingClientRect();
   if (ptrs.size === 2 && pinch) { const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); zoomAt(pinch.s * d / pinch.d / scale, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top); dragMoved = true; }
   else if (ptrs.size === 1) { const dx = e.clientX - last[0], dy = e.clientY - last[1]; if (Math.abs(dx) + Math.abs(dy) > 2) dragMoved = true; tx += dx; ty += dy; last = [e.clientX, e.clientY]; apply(); } });
 const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (ptrs.size === 1) last = [...ptrs.values()][0]; };
-mapEl.addEventListener('pointerup', up); mapEl.addEventListener('pointercancel', up);
+window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true); /* (2026-12-07) 잡는 단계(capture)에서 받음 — 접기 단추가 stopPropagation 해도 손가락 뗌을 놓치지 않음 */
 mapEl.addEventListener('wheel', e => { e.preventDefault(); const r = mapEl.getBoundingClientRect(); if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY / 300), e.clientX - r.left, e.clientY - r.top); else { tx -= e.deltaX; ty -= e.deltaY; apply(); } }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 $('#zin').onclick = () => { const r = mapEl.getBoundingClientRect(); zoomAt(1.4, r.width / 2, r.height / 2); };
