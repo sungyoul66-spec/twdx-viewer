@@ -72,11 +72,31 @@ function parseMap(xml){
     for (const c of el.children) if (c.tagName === 'item') walk(c, n, depth + 1);
   }
   top.forEach(t => walk(t, null, 0));
+  reflowStale(nodes);
   const ms = x.getElementsByTagName('mapstyle')[0], dc = x.getElementsByTagName('docconfig')[0];
   // 단계별 가지 굵기(맵 서식 textInfo branchLine, 화면 px 기준)
   const levels = ms ? [...ms.getElementsByTagName('textInfo')].map(t => ({ i: +attr(t, 'index'), line: +attr(t, 'branchLine') || 0 })).sort((a, b) => a.i - b.i).map(t => t.line) : [];
   // 씽크와이즈 화면 배경은 종이색(paperColor)이 먼저다(mapBackColor 는 그다음)
   return { nodes, roots: nodes.filter(n => !n.parent), levels, shadowShape: attr(ms, 'shadowShape') === '1', paper: col(attr(dc, 'paperColor')) || col(attr(ms, 'mapBackColor')) || '#ffffff' };
+}
+
+
+// 씽크와이즈는 열 때 배치를 다시 계산한다. 파일에 저장된 상자 높이(lc)가 손 줄바꿈 줄 수보다 적으면(옛 배치),
+// 그 상자를 모자란 줄만큼 키우고 그 아래의 모든 가지를 같은 만큼 내린다(씽크와이즈 화면과 같은 순서, 겹침 없음).
+function reflowStale(nodes){
+  const stale = nodes.filter(n => n.text && n.title.split('\n').length > (n.text.lc || 1)).sort((a, b) => a.bbox[3] - b.bbox[3]);
+  for (const n of stale) {
+    const lc = n.text.lc || 1, need = n.title.split('\n').length, perLine = (n.bbox[3] - n.bbox[1]) / lc, d = (need - lc) * perLine, edge = n.bbox[3];
+    if (!(d > 0)) continue;
+    for (const m of nodes) {
+      if (m === n || m.bbox[1] < edge - 1) continue;
+      m.bbox[1] += d; m.bbox[3] += d; if (m.text && m.text.o) m.text.o[1] += d;
+      for (const i of m.icons) { i.s[1] += d; i.e[1] += d; }
+      if (m.branch) m.branch.pts.forEach(p => { if (p[1] >= edge - 1) p[1] += d; });
+    }
+    n.bbox[3] += d; n.text.lc = need;
+  }
+  return stale.length;
 }
 
 // ---------- 열기 ----------
