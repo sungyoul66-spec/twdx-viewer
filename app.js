@@ -55,10 +55,11 @@ function parseMap(xml){
     const ti = ta && kid(ta, 'textinfo'), fo = ti && kid(ti, 'font');
     let title = (kid(el, 'title') || {}).textContent || '';
     if (title.length >= 2 && title[0] === '"' && title[title.length - 1] === '"') title = title.slice(1, -1);
+    const segs = parseRuns(ta, title); // (2026-12-09) 글자 일부만 굵게·색깔 — 씽크와이즈 <attrs>
     title = title.replace(/\r\n/g, '\n').replace(/\r/g, '\n'); const rawLines = title.split('\n').length; title = title.replace(/\n+$/, '');
     const br = kid(el, 'branch');
     const n = {
-      id: attr(el, 'id'), title, rawLines, depth, parent, kids: [],
+      id: attr(el, 'id'), title, segs, rawLines, depth, parent, kids: [],
       bbox: nums(attr(el, 'bbox')), fillColor: attr(el, 'fillColor'), shape: +attr(el, 'topicShape'), rollUp: attr(el, 'isRollUp') === '1', bh: +attr(el, 'branchHeight') || 0,
       fill: fi ? { c: attr(fi, 'color'), style: +attr(fi, 'style') } : null,
       line: oi ? { c: attr(oi, 'color'), w: +attr(oi, 'width'), mask: +attr(oi, 'mask') } : null,
@@ -80,6 +81,41 @@ function parseMap(xml){
   return { nodes, roots: nodes.filter(n => !n.parent), levels, shadowShape: attr(ms, 'shadowShape') === '1', paper: col(attr(dc, 'paperColor')) || col(attr(ms, 'mapBackColor')) || '#ffffff' };
 }
 
+// (2026-12-09) 글자 일부 서식: <textattr><attrs><attr attrbegindex len fg bg font/>…<font index weight height …/></attrs>
+// attrbegindex·len 은 따옴표를 뺀 제목 글자 위치(0부터). 글자 조각 목록 [{t, r}] 으로 바꿔 둔다(r 없으면 맵 기본 서식).
+function parseRuns(ta, raw){
+  const at = ta && kid(ta, 'attrs'); if (!at) return null;
+  const fonts = {}, runs = [];
+  for (const c of at.children) if (c.tagName === 'font') fonts[attr(c, 'index')] = { h: +attr(c, 'height') || 0, bold: +attr(c, 'weight') >= 600, italic: attr(c, 'italic') === '1', under: attr(c, 'underline') === '1', strike: attr(c, 'strikeout') === '1' };
+  for (const c of at.children) if (c.tagName === 'attr') {
+    const b = +attr(c, 'attrbegindex'), e = Math.min(raw.length, b + (+attr(c, 'len')));
+    if (b >= 0 && e > b) runs.push({ b, e, fg: attr(c, 'fg'), bg: attr(c, 'bg'), f: fonts[attr(c, 'font')] || null });
+  }
+  if (!runs.length) return null;
+  runs.sort((x, y) => x.b - y.b);
+  const segs = []; let p = 0;
+  const push = (t, r) => { t = t.replace(/\r\n/g, '\n').replace(/\r/g, '\n'); if (t) segs.push({ t, r }); };
+  for (const r of runs) { const b = Math.max(r.b, p); if (b >= r.e) continue; push(raw.slice(p, b), null); push(raw.slice(b, r.e), r); p = r.e; }
+  push(raw.slice(p), null);
+  // 제목 끝 줄바꿈은 제목처럼 지움
+  while (segs.length) { const s = segs[segs.length - 1]; s.t = s.t.replace(/\n+$/, ''); if (s.t) break; segs.pop(); }
+  return segs;
+}
+// 글자 조각을 el 안에 그림(굵게·기울임·밑줄·취소선·글자색·바탕색·크기 비율)
+function fillText(el, n, empty){
+  if (!n.segs) { el.textContent = n.title || empty || ''; return; }
+  const baseH = n.text && n.text.h, fill = col(n.fillColor);
+  for (const s of n.segs) {
+    if (!s.r) { el.appendChild(document.createTextNode(s.t)); continue; }
+    const sp = document.createElement('span'), r = s.r, f = r.f; sp.textContent = s.t;
+    const fg = col(r.fg); if (fg) sp.style.color = fg;
+    const bg = col(r.bg); if (bg && bg !== '#ffffff' && bg !== doc.paper && bg !== fill) sp.style.backgroundColor = bg; // 흰 바탕·종이색은 '바탕 없음'
+    if (f) { sp.style.fontWeight = f.bold ? 700 : 400; sp.style.fontStyle = f.italic ? 'italic' : 'normal';
+      sp.style.textDecoration = [f.under ? 'underline' : '', f.strike ? 'line-through' : ''].join(' ').trim() || 'none';
+      if (f.h && baseH && f.h !== baseH) sp.style.fontSize = (f.h / baseH) + 'em'; }
+    el.appendChild(sp);
+  }
+}
 
 // 씽크와이즈는 열 때 배치를 다시 계산한다. 파일에 저장된 상자 높이(lc)가 손 줄바꿈 줄 수보다 적으면(옛 배치),
 // 그 상자를 모자란 줄만큼 키우고 그 아래의 모든 가지를 같은 만큼 내린다(씽크와이즈 화면과 같은 순서, 겹침 없음).
@@ -193,7 +229,7 @@ function renderMap(){
       if (i.align === 16) hlLayer.appendChild(im); else { im.style.zIndex = 3; cv.appendChild(im); }
     }
     if (n.text) {
-      const t = n.text, tx_ = document.createElement('div'); tx_.className = 'tx'; tx_.textContent = n.title;
+      const t = n.text, tx_ = document.createElement('div'); tx_.className = 'tx'; fillText(tx_, n);
       const fs = t.h * PT;
       const inside = t.o[0] >= b[0] - 1 && t.o[0] < b[2] && t.o[1] >= b[1] - 1 && t.o[1] < b[3]; // 저장된 글 위치가 상자 밖이면(옛 값) 상자 기준 기본 여백
       const padX = inside ? Math.max(0, t.o[0] - b[0]) : 9, padY = inside ? Math.max(0, t.o[1] - b[1]) : 2;
@@ -240,7 +276,7 @@ function renderOutline(){
     const t = document.createElement('div'); t.className = 't';
     const hl = n.icons.find(i => i.align === 16 && doc.urls[i.media] && Math.abs(i.e[1] - i.s[1]) < 1.5 * (n.bbox[3] - n.bbox[1]));
     if (hl) { const bg = document.createElement('i'); bg.className = 'hlbg'; bg.style.backgroundImage = 'url(' + doc.urls[hl.media] + ')'; t.appendChild(bg); }
-    const sp = document.createElement('span'); sp.textContent = n.title || ' ';
+    const sp = document.createElement('span'); fillText(sp, n, ' ');
     if (n.text) { const s = n.text; sp.style.fontWeight = s.bold ? 700 : 400; sp.style.fontStyle = s.italic ? 'italic' : 'normal'; sp.style.color = col(s.color) || '#000';
       sp.style.textDecoration = [s.under ? 'underline' : '', s.strike ? 'line-through' : ''].join(' ').trim() || 'none';
       sp.style.fontSize = Math.max(13, Math.min(30, s.h * 1.25)) + 'px'; }
